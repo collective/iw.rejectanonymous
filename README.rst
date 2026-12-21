@@ -41,6 +41,35 @@ Re-run buildout, then open the "Security" control panel of any Plone site of
 your instance. A new **Private site** checkbox lets you (de)activate
 ``iw.rejectanonymous``.
 
+Requiring roles
+===============
+
+By default any authenticated user may browse a private site. You may also
+require authenticated users to have at least one of some roles: users lacking
+all of them are rejected like anonymous users, and Plone shows them its
+"insufficient privileges" page, from which they can log out.
+
+The roles are read from the ``rejectanonymous_required_roles`` property
+(type ``lines``, one role per line) of the Plone site. Add it in the ZMI from
+the "Properties" tab of the site, or from code::
+
+  from iw.rejectanonymous import utils
+  ...
+  utils.set_required_roles(portal, ['Reviewer', 'Editor'])
+
+An empty or missing property accepts any authenticated user. Roles granted
+globally, through groups or as local roles on the site root all count. Users
+with the ``Manager`` or ``Site Administrator`` role are always accepted, so
+that administrators cannot lock themselves out.
+
+Users lacking the required roles can still reach the ids published to
+anonymous users (see below), the "insufficient privileges" page and the logout
+pages. To publish them other ids::
+
+  from iw.rejectanonymous import addValidAuthenticatedIds
+  ...
+  addValidAuthenticatedIds('help_page')
+
 Customization
 =============
 

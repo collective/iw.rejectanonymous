@@ -4,7 +4,11 @@ Changes log
 1.2.9 (unreleased)
 ------------------
 
-- Nothing changed yet.
+- Optionally require authenticated users to have at least one of the roles
+  listed in the ``rejectanonymous_required_roles`` property of the site
+  (``Manager`` and ``Site Administrator`` are always accepted). Users lacking
+  them can still reach the "insufficient privileges" and logout pages.
+  [mamico]
 
 
 1.2.8 (2026-04-17)
