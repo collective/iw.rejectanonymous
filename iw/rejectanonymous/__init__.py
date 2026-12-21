@@ -16,6 +16,7 @@
 # Free Software Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
 """rejectanonymous initialization"""
 from AccessControl import getSecurityManager
+from Acquisition import aq_base
 from Acquisition import aq_get
 from zExceptions import Unauthorized
 from zope.interface import Interface
@@ -50,6 +51,23 @@ valid_subparts = frozenset((
 
 valid_subpart_prefixes = frozenset(('++resource++', '++theme++', '++plone++',
     '++unique++', '++webresource++',
+))
+
+# Name of the ``lines`` property of the portal holding the roles required to
+# authenticated users. Empty or missing: any authenticated user is accepted.
+REQUIRED_ROLES_PROPERTY = 'rejectanonymous_required_roles'
+
+# Roles that are always accepted when required roles are configured, so that
+# site administrators cannot lock themselves out.
+bypass_roles = frozenset(('Manager', 'Site Administrator'))
+
+# Ids published to authenticated users lacking the required roles, in addition
+# to ``valid_ids``: they must be able to see why they are rejected and to log
+# out (Plone 4 skin names and Plone 5.2+ view names).
+valid_ids_authenticated = frozenset((
+    'insufficient_privileges', 'insufficient-privileges',
+    '@@insufficient-privileges',
+    'logout', '@@logout', 'logged_out', 'logged-out', '@@logged-out',
 ))
 
 
@@ -89,6 +107,16 @@ def addValidSubpartPrefixes(*new_prefixes):
     valid_subpart_prefixes |= set(new_prefixes)
 
 
+def addValidAuthenticatedIds(*new_ids):
+    """Ids published to authenticated users that lack the required roles,
+    in addition to the ids published to anonymous users.
+
+    :param new_ids: one or more ids
+    """
+    global valid_ids_authenticated
+    valid_ids_authenticated |= set(new_ids)
+
+
 # Utilities
 def isAnonymousUser():
     u = getSecurityManager().getUser()
@@ -100,25 +128,55 @@ def getPortalLogoId(portal):
     return props is not None and props.getProperty('logoName', '') or ''
 
 
+def getRequiredRoles(portal):
+    """Roles an authenticated user needs (any of them) to access the site.
+    Read without acquisition, so that only the portal's own property counts.
+    """
+    roles = getattr(aq_base(portal), REQUIRED_ROLES_PROPERTY, None) or ()
+    return tuple(role for role in roles if role)
+
+
+def hasRequiredRole(portal):
+    """True if no role is required, or if the current user has one of the
+    required roles (or a bypass role) on the portal: global roles, roles
+    granted through groups and local roles on the portal all count.
+    """
+    required = getRequiredRoles(portal)
+    if not required:
+        return True
+    user = getSecurityManager().getUser()
+    return bool(user.has_role(required + tuple(bypass_roles), portal))
+
+
+def isPublishedToAll(portal, request, extra_ids=()):
+    """True if the requested resource is part of the login process and
+    must be published to users that are otherwise rejected.
+    """
+    url = request.physicalPathFromURL(request['URL'])
+    if url and url[-1] == 'index_html':
+        url.pop()
+    if not url:
+        return True
+    item_id = url[-1]
+    return (
+        item_id in valid_ids
+        or item_id in extra_ids
+        or item_id == getPortalLogoId(portal)
+        or any(path in valid_subparts for path in url)
+        or any(path.startswith(prefix)
+               for path in url for prefix in valid_subpart_prefixes)
+    )
+
+
 def rejectAnonymous(portal, request):
     if request['REQUEST_METHOD'] == 'OPTIONS':
         return
     if isAnonymousUser():
-        url = request.physicalPathFromURL(request['URL'])
-        if url[-1] == 'index_html':
-            url.pop()
-        item_id = url[-1]
-        logo_id = getPortalLogoId(portal)
-
-        if url and not (
-            item_id in valid_ids
-            or item_id == logo_id
-            or [path for path in url
-                if path in valid_subparts]
-            or [path for path in url
-                if [v for v in valid_subpart_prefixes if path.startswith(v)]]
-        ):
+        if not isPublishedToAll(portal, request):
             raise Unauthorized("Anonymous rejected")
+    elif not hasRequiredRole(portal):
+        if not isPublishedToAll(portal, request, valid_ids_authenticated):
+            raise Unauthorized("Required role missing")
 
 
 def insertRejectAnonymousHook(portal, event):
